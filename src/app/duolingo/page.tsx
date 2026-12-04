@@ -45,8 +45,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: true },
 };
 
-/** Rounded, heavy display face for the hero headline only. */
-const rounded = Nunito({ subsets: ["latin"], weight: ["800", "900"] });
+/** Rounded, heavy display face for the hero headline only. */const rounded = Nunito({ subsets: ["latin"], weight: "variable" });
 
 /** Duolingo-style green, with dark green text (white on this green fails contrast). */
 const GREEN = "#58CC02";
