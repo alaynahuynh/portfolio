@@ -171,13 +171,6 @@ export function PlaygroundBook() {
   const previousPanelRef = useRef<HTMLDivElement>(null);
   const introLine1Ref = useRef<HTMLParagraphElement>(null);
   const introLine2Ref = useRef<HTMLParagraphElement>(null);
-  const highlightRef = useRef<HTMLSpanElement>(null);
-  // Whether we're currently past the intro (i.e. the closed book is the
-  // thing on screen) — tracked across scroll ticks so the highlight's
-  // delay only (re)starts on the actual moment of arriving, not on every
-  // tick while already here. See the highlight timer below.
-  const introEnteredRef = useRef(false);
-  const highlightTimeoutRef = useRef<number | undefined>(undefined);
   const bookContainerRef = useRef<HTMLDivElement>(null);
   const doodlesRef = useRef<HTMLDivElement>(null);
   const bookApiRef = useRef<SketchbookBookHandle>(null);
@@ -273,7 +266,7 @@ export function PlaygroundBook() {
     const TEXT_FADE_START = 0.15;
     const TEXT_FADE_END = 0.5;
 
-    function applyIntro(progress: number, covered: boolean) {
+    function applyIntro(progress: number) {
       const transitionProgress = clamp((progress - HOLD_END) / (RISE_END - HOLD_END), 0, 1);
       const textFade = clamp((transitionProgress - TEXT_FADE_START) / (TEXT_FADE_END - TEXT_FADE_START), 0, 1);
       const textOpacity = 1 - textFade;
@@ -308,33 +301,6 @@ export function PlaygroundBook() {
         bookContainerRef.current.style.setProperty("--book-dim", lit.toFixed(3));
       }
 
-      // The "sketchbook" highlight deliberately lands a beat after the
-      // intro text itself does, rather than at the exact same moment — it
-      // reads as a second, separate gesture (like someone underlining the
-      // word after saying it). Tied to `textOpacity` itself (still
-      // substantially visible), not a flat `progress` threshold — this
-      // used to key off `progress >= 1`, the moment the *whole* intro
-      // sequence (book included) finishes, but by then textOpacity is
-      // already all the way down to 0 (TEXT_FADE_END lands at well under
-      // half of the full intro range), so the highlight was landing on
-      // text that had already faded away instead of the visible, settled
-      // text the comment here describes. Real-time delay, not a scroll
-      // distance, still starts once this flips true — scrolling back out
-      // before it fires cancels the timer and resets the highlight, so
-      // arriving again later replays the same beat instead of skipping
-      // straight to "already highlighted."
-      const introEntered = covered && textOpacity > 0.5;
-      if (introEntered && !introEnteredRef.current) {
-        introEnteredRef.current = true;
-        window.clearTimeout(highlightTimeoutRef.current);
-        highlightTimeoutRef.current = window.setTimeout(() => {
-          highlightRef.current?.classList.add("bg-sky/35");
-        }, 1000);
-      } else if (!introEntered && introEnteredRef.current) {
-        introEnteredRef.current = false;
-        window.clearTimeout(highlightTimeoutRef.current);
-        highlightRef.current?.classList.remove("bg-sky/35");
-      }
       return riseProgress;
     }
 
@@ -363,9 +329,8 @@ export function PlaygroundBook() {
       const introPx = (INTRO_VH / 100) * window.innerHeight;
       const stagePx = (STAGE_VH / 100) * window.innerHeight;
       const introProgress = introPx > 0 ? clamp(introScrolledPx / introPx, 0, 1) : 1;
-      // Hold the highlight back until the text is actually on screen.
-      if (introProgress !== lastIntro || (lastCover >= 1) !== (coverProgress >= 1)) {
-        riseProgress = applyIntro(introProgress, coverProgress >= 1);
+      if (introProgress !== lastIntro) {
+        riseProgress = applyIntro(introProgress);
         lastIntro = introProgress;
       }
       lastCover = coverProgress;
@@ -434,7 +399,6 @@ export function PlaygroundBook() {
       window.removeEventListener("wheel", interruptFlip);
       window.removeEventListener("touchstart", interruptFlip);
       if (raf) cancelAnimationFrame(raf);
-      window.clearTimeout(highlightTimeoutRef.current);
     };
   }, [reduced]);
 
@@ -518,7 +482,7 @@ export function PlaygroundBook() {
                 Every design journey started somewhere.
               </p>
               <p className="font-alayna-handwriting text-4xl text-foreground sm:text-5xl">
-                Mine began in a <span className="rounded-sm bg-sky/35 px-1">sketchbook</span>.
+                Mine began in a sketchbook.
               </p>
             </div>
             <div id="practice-cover" className="group relative mx-auto aspect-[1238/879] w-full max-w-xs scroll-mt-24">
@@ -621,11 +585,7 @@ export function PlaygroundBook() {
                   ref={introLine2Ref}
                   className="font-alayna-handwriting text-3xl text-foreground sm:text-4xl lg:text-5xl"
                 >
-                  Mine began in a{" "}
-                  <span ref={highlightRef} className="rounded-sm px-1 transition-colors duration-500 ease-out">
-                    sketchbook
-                  </span>
-                  .
+                  Mine began in a sketchbook.
                 </p>
               </div>
             </div>
