@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BackCoverPage } from "@/components/sections/home/BackCoverPage";
+import { PageSunMoon } from "@/components/ui/PageSunMoon";
 import { BookCover } from "@/components/sections/home/BookCover";
 import { PlaygroundLandscape } from "@/components/sections/home/PlaygroundLandscape";
 import { SketchbookDoodles } from "@/components/sections/home/SketchbookDoodles";
@@ -20,21 +21,21 @@ import { consumeBookScrollPosition } from "@/lib/book-return";
 // over it, carrying the intro text and book with it. Nothing else
 // advances during this span — the intro only starts once the cream page
 // has fully covered the screen.
-const TRANSITION_VH = 120;
+const TRANSITION_VH = 65;
 // Scroll room for the narrative intro (the two handwriting lines) before
 // it settles and the closed book fades/rises in.
-const INTRO_VH = 90;
+const INTRO_VH = 52;
 // Scroll distance devoted to each page turn once the book itself is
 // showing — the book's open page tracks scroll position directly across
 // this whole span (see the scroll effect below and SketchbookBook's
 // `setProgress`), so scrolling through it turns pages exactly like
 // scrolling a real book.
-const STAGE_VH = 50;
+const STAGE_VH = 30;
 // Scroll past the last page closes the book again (every turned leaf
 // swings back onto the cover), then CLOSED_HOLD_VH holds on the closed
 // book before the sticky scene releases and the footer scrolls into view.
-const CLOSE_VH = 70;
-const CLOSED_HOLD_VH = 30;
+const CLOSE_VH = 40;
+const CLOSED_HOLD_VH = 10;
 // The sticky scene is itself one viewport tall, so the track needs that
 // much extra height for every scroll span above to actually be reachable.
 const RELEASE_VH = 100;
@@ -102,7 +103,7 @@ function easeOutCubic(x: number) {
 // native "smooth" scroll, which is both too quick and has a
 // duration/easing the browser picks, not tunable to feel like an actual
 // page turning.
-const MS_PER_STAGE = 700;
+const MS_PER_STAGE = 460;
 function animateScrollTo(
   targetY: number,
   stagesMoved: number,
@@ -116,7 +117,7 @@ function animateScrollTo(
     isAnimatingRef.current = false;
     return;
   }
-  const duration = clamp(Math.abs(stagesMoved) * MS_PER_STAGE, 500, 2600);
+  const duration = clamp(Math.abs(stagesMoved) * MS_PER_STAGE, 320, 1600);
   const startTime = performance.now();
   isAnimatingRef.current = true;
   function step(now: number) {
@@ -245,6 +246,21 @@ export function PlaygroundBook() {
     if (!track) return;
 
     let raf = 0;
+    let lastCover = -1;
+    let lastIntro = -1;
+    let lastStage = -1;
+    let lastClose = -1;
+    let riseProgress = 0;
+    let lastDoodle = "";
+    // Measure the track before writing styles, then reuse its geometry
+    // until the viewport or track changes size.
+    let trackTop = 0;
+    let totalScrollable = 0;
+    function measure() {
+      const rect = track!.getBoundingClientRect();
+      trackTop = window.scrollY + rect.top;
+      totalScrollable = Math.max(0, rect.height - window.innerHeight);
+    }
 
     // Two beats through the 0–1 intro progress: the text holds fully
     // still and readable through HOLD_END — the book stays completely
@@ -275,6 +291,7 @@ export function PlaygroundBook() {
       }
       if (bookContainerRef.current) {
         bookContainerRef.current.style.opacity = "1";
+        bookContainerRef.current.style.visibility = riseProgress > 0 ? "visible" : "hidden";
         // A full 100vh, not just enough to clear the book's own height —
         // guarantees it starts fully below the visible viewport (not just
         // mostly) regardless of how tall it renders at a given screen
@@ -283,7 +300,7 @@ export function PlaygroundBook() {
         bookContainerRef.current.style.transform = `translateY(${(100 * (1 - riseProgress)).toFixed(1)}vh)`;
         // The book starts dim as it rises and brightens to full once it's
         // in place (see [data-book-dim] in globals.css).
-        bookContainerRef.current.dataset.bookDim = "";
+        bookContainerRef.current.dataset.bookDim ??= "";
         // Stays dim for the first third of the rise, then brightens as it
         // settles into place.
         const k = clamp((riseProgress - 0.35) / 0.65, 0, 1);
@@ -322,23 +339,23 @@ export function PlaygroundBook() {
     }
 
     function computeAndApply() {
-      const rect = track!.getBoundingClientRect();
-      const totalScrollable = track!.offsetHeight - window.innerHeight;
-      const scrolledPx = clamp(-rect.top, 0, totalScrollable);
+      const scrolledPx = clamp(window.scrollY - trackTop, 0, totalScrollable);
 
       // The cover transition: the incoming panel slides from
       // PANEL_START_VH (wave and all fully below the viewport) up to 0
       // (solid cream page exactly filling the screen, wave just above it).
       const transitionPx = (TRANSITION_VH / 100) * window.innerHeight;
       const coverProgress = transitionPx > 0 ? clamp(scrolledPx / transitionPx, 0, 1) : 1;
-      if (incomingPanelRef.current) {
+      if (coverProgress !== lastCover && incomingPanelRef.current) {
         const panelVh = (1 - coverProgress) * PANEL_START_VH;
         incomingPanelRef.current.style.transform = `translateY(${panelVh.toFixed(2)}vh)`;
       }
       // Only hidden once the opaque solid page fully covers it — a paint
       // trim, and keeps its dogs/piano from catching stray focus.
-      if (previousPanelRef.current) {
-        previousPanelRef.current.style.visibility = coverProgress >= 1 ? "hidden" : "visible";
+      if ((lastCover < 0 || (lastCover >= 1) !== (coverProgress >= 1)) && previousPanelRef.current) {
+        const covered = coverProgress >= 1;
+        previousPanelRef.current.style.visibility = covered ? "hidden" : "visible";
+        previousPanelRef.current.style.contentVisibility = covered ? "hidden" : "visible";
       }
 
       // The intro can't start until the cream page has fully taken over.
@@ -347,7 +364,11 @@ export function PlaygroundBook() {
       const stagePx = (STAGE_VH / 100) * window.innerHeight;
       const introProgress = introPx > 0 ? clamp(introScrolledPx / introPx, 0, 1) : 1;
       // Hold the highlight back until the text is actually on screen.
-      const riseProgress = applyIntro(introProgress, coverProgress >= 1);
+      if (introProgress !== lastIntro || (lastCover >= 1) !== (coverProgress >= 1)) {
+        riseProgress = applyIntro(introProgress, coverProgress >= 1);
+        lastIntro = introProgress;
+      }
+      lastCover = coverProgress;
 
       // The book's open page tracks this directly, frame for frame — see
       // SketchbookBook's `setProgress`. Zero for the whole intro span
@@ -357,14 +378,22 @@ export function PlaygroundBook() {
       const closeStartPx = introPx + (STAGE_COUNT - 1) * stagePx;
       const closePx = (CLOSE_VH / 100) * window.innerHeight;
       const closeProgress = closePx > 0 ? clamp((introScrolledPx - closeStartPx) / closePx, 0, 1) : 0;
-      bookApiRef.current?.setProgress(stageProgress, closeProgress);
+      if (stageProgress !== lastStage || closeProgress !== lastClose) {
+        bookApiRef.current?.setProgress(stageProgress, closeProgress);
+        lastStage = stageProgress;
+        lastClose = closeProgress;
+      }
 
       // Doodles: a few arrive with the book, the rest fill in slowly as
       // the pages turn (0 → 1 across the rise plus every page turn).
       if (doodlesRef.current) {
         const pages = STAGE_COUNT > 1 ? stageProgress / (STAGE_COUNT - 1) : 1;
         const doodleP = 0.3 * riseProgress + 0.7 * pages;
-        doodlesRef.current.style.setProperty("--doodle-p", doodleP.toFixed(3));
+        const value = doodleP.toFixed(3);
+        if (value !== lastDoodle) {
+          doodlesRef.current.style.setProperty("--doodle-p", value);
+          lastDoodle = value;
+        }
       }
 
     }
@@ -377,12 +406,33 @@ export function PlaygroundBook() {
       });
     }
 
+    function onResize() {
+      measure();
+      onScroll();
+    }
+
+    // A real gesture immediately takes over from a click or keyboard flip.
+    function interruptFlip() {
+      if (!isAnimatingRef.current) return;
+      cancelAnimationFrame(scrollAnimRef.current);
+      isAnimatingRef.current = false;
+      stageRef.current = Math.max(0, Math.round(lastStage));
+    }
+
+    measure();
     computeAndApply();
+    const observer = new ResizeObserver(onResize);
+    observer.observe(track);
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("wheel", interruptFlip, { passive: true });
+    window.addEventListener("touchstart", interruptFlip, { passive: true });
     return () => {
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      observer.disconnect();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("wheel", interruptFlip);
+      window.removeEventListener("touchstart", interruptFlip);
       if (raf) cancelAnimationFrame(raf);
       window.clearTimeout(highlightTimeoutRef.current);
     };
@@ -456,7 +506,10 @@ export function PlaygroundBook() {
   if (reduced) {
     return (
       <>
-        <PlaygroundLandscape />
+        <div className="relative">
+          <PlaygroundLandscape />
+          <PageSunMoon />
+        </div>
         <section id="sketchbook" aria-label="Sketchbook" className="relative py-20 sm:py-28">
           <div id="sketchbook-start" aria-hidden="true" />
           <div className="relative mx-auto w-full max-w-(--container-max) px-6 sm:px-8">
@@ -524,6 +577,7 @@ export function PlaygroundBook() {
               piano), pinned in place while the wave rises over it. */}
           <div ref={previousPanelRef} className="absolute inset-0 z-0 bg-sky">
             <PlaygroundLandscape />
+            <PageSunMoon />
           </div>
 
           {/* Incoming panel — wave, solid cream page, intro text and book
@@ -549,7 +603,7 @@ export function PlaygroundBook() {
 
             {/* Doodles around the book, appearing as you scroll (see
                 --doodle-p in computeAndApply). Behind the book. */}
-            <div className="absolute inset-0 z-[5]">
+            <div className="absolute inset-0 z-[5] [contain:layout_paint_style]">
               <SketchbookDoodles layerRef={doodlesRef} />
             </div>
 

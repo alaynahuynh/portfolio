@@ -127,6 +127,7 @@ export const SketchbookBook = forwardRef<SketchbookBookHandle, SketchbookBookPro
       }),
     [],
   );
+  const lastTurn = useRef(new WeakMap<HTMLDivElement, number>());
   const stageRef = useRef(0);
   const [stage, setStage] = useState(0);
 
@@ -135,34 +136,52 @@ export const SketchbookBook = forwardRef<SketchbookBookHandle, SketchbookBookPro
       // Closing swings every turned leaf back at once, so it eases as one
       // motion on top of each leaf's own open amount.
       const closeEased = easeInOutCubic(closeProgress);
+      const turningPage = Math.floor(progress);
+      const closing = closeProgress > 0 && closeProgress < 1;
       for (let i = 0; i < LEAF_COUNT; i++) {
         const el = leafRefs.current[i];
         if (!el) continue;
+        // During closing all turned pages share the same angle. Only
+        // the outer leaves are visible as the stack swings over.
+        const exposed = closeProgress === 1 ? i === 0 :
+          closing ? i === 0 || i === LEAF_COUNT - 1 :
+          Math.abs(i - turningPage) <= 1;
+        const visibility = exposed ? "" : "hidden";
+        if (el.style.visibility !== visibility) el.style.visibility = visibility;
+        if (!exposed) {
+          if (el.style.pointerEvents !== "none") el.style.pointerEvents = "none";
+          continue;
+        }
         const t = clamp(progress - i, 0, 1);
         const eased = easeInOutCubic(t) * (1 - closeEased);
-        // A flat rigid rotateY reads as a stiff card swinging on a hinge.
-        // Real paper isn't rigid — it lifts slightly off the page beneath
-        // as a hand turns it, peaking right as it passes edge-on (shade is
-        // 0 at rest on either side, 1 at the midpoint) and easing back out
-        // as it lands. The page is bound to the spine (the left edge,
-        // where transformOrigin hinges — see BookPage), so the spine has
-        // to stay exactly seamless — only the free right edge should rise.
-        // skewY is the only way to do that: it shears proportionally to
-        // x-distance from transform-origin, which is pinned at 0% (the
-        // spine), so displacement is exactly zero right at the spine and
-        // grows toward the fore-edge. (A uniform rotateX bend, tried
-        // earlier, tilts the *whole* leaf including the spine edge itself
-        // — that's what was breaking the seam, not this.) Applied
-        // innermost (rightmost), before rotateY, since the curl is a
-        // property of the paper's own material, not of how far it's
-        // already swung open.
-        const shade = Math.sin(eased * Math.PI);
-        const skewDeg = -3 * shade;
-        el.style.transform = `rotateY(${(-eased * OPEN_ANGLE).toFixed(1)}deg) skewY(${skewDeg.toFixed(2)}deg)`;
-        // Past halfway shut the stack is back on the right, where the
-        // cover has to land on top again.
-        el.style.zIndex = t > 0.5 && closeEased <= 0.5 ? "0" : String(PAGES.length - i);
-        el.style.setProperty("--flip-shade", shade.toFixed(3));
+        // Only a moving leaf needs new geometry or shading. Pointer targets
+        // below can still change on the stationary neighboring pages.
+        if (lastTurn.current.get(el) !== eased) {
+          lastTurn.current.set(el, eased);
+          // A flat rigid rotateY reads as a stiff card swinging on a hinge.
+          // Real paper isn't rigid — it lifts slightly off the page beneath
+          // as a hand turns it, peaking right as it passes edge-on (shade is
+          // 0 at rest on either side, 1 at the midpoint) and easing back out
+          // as it lands. The page is bound to the spine (the left edge,
+          // where transformOrigin hinges — see BookPage), so the spine has
+          // to stay exactly seamless — only the free right edge should rise.
+          // skewY is the only way to do that: it shears proportionally to
+          // x-distance from transform-origin, which is pinned at 0% (the
+          // spine), so displacement is exactly zero right at the spine and
+          // grows toward the fore-edge. (A uniform rotateX bend, tried
+          // earlier, tilts the *whole* leaf including the spine edge itself
+          // — that's what was breaking the seam, not this.) Applied
+          // innermost (rightmost), before rotateY, since the curl is a
+          // property of the paper's own material, not of how far it's
+          // already swung open.
+          const shade = Math.sin(eased * Math.PI);
+          const skewDeg = -3 * shade;
+          el.style.transform = `rotateY(${(-eased * OPEN_ANGLE).toFixed(1)}deg) skewY(${skewDeg.toFixed(2)}deg)`;
+          // Past halfway shut the stack is back on the right, where the
+          // cover has to land on top again.
+          el.style.zIndex = t > 0.5 && closeEased <= 0.5 ? "0" : String(PAGES.length - i);
+          el.style.setProperty("--flip-shade", shade.toFixed(3));
+        }
         // Two leaves are clickable at a time: the top page on the right
         // (its front turns forward) and the most recently turned page on
         // the left (its back turns back). Every other leaf lets clicks
@@ -172,13 +191,14 @@ export const SketchbookBook = forwardRef<SketchbookBookHandle, SketchbookBookPro
         const isTopOfRight = previousCleared && t < 0.5;
         const nextStillRight = i === LEAF_COUNT - 1 || clamp(progress - (i + 1), 0, 1) < 0.5;
         const isTopOfLeft = t >= 0.5 && nextStillRight;
-        el.style.pointerEvents = (isTopOfRight || isTopOfLeft) && closeProgress === 0 ? "auto" : "none";
-        // On the left, only the back face may take clicks. The front face
-        // (with its artwork and "Explore" links) is mirrored over there
-        // but hidden — without this, hovering the left page could still
-        // land on those links instead of turning the page back.
-        el.style.setProperty("--front-pe", isTopOfLeft ? "none" : "auto");
-        el.style.setProperty("--back-pe", isTopOfLeft ? "auto" : "none");
+        const pointer = (isTopOfRight || isTopOfLeft) && closeProgress === 0 ? "auto" : "none";
+        if (el.style.pointerEvents !== pointer) el.style.pointerEvents = pointer;
+        // Keep the hidden, mirrored face from intercepting artwork clicks.
+        const front = isTopOfLeft ? "none" : "auto";
+        if (el.style.getPropertyValue("--front-pe") !== front) {
+          el.style.setProperty("--front-pe", front);
+          el.style.setProperty("--back-pe", isTopOfLeft ? "auto" : "none");
+        }
       }
       const nearest = clamp(Math.round(progress), 0, STAGE_COUNT - 1);
       if (nearest !== stageRef.current) {
@@ -205,21 +225,12 @@ export const SketchbookBook = forwardRef<SketchbookBookHandle, SketchbookBookPro
       className="group relative w-full max-w-[56rem]"
       style={{ perspective: "2400px", opacity: 0 }}
     >
-      {/* Ground shadow — stays anchored to the meadow while the book above
-          lifts on hover, so the growing gap between them is what sells
-          the lift. */}
+      {/* One steady ground shadow, independent of hover and page turns. */}
       <div
         aria-hidden="true"
-        className="absolute inset-x-[10%] bottom-[-4%] h-[18%] transition-transform duration-500 ease-(--ease-soft) group-hover:scale-x-110"
+        className="pointer-events-none absolute inset-x-[10%] bottom-[-4%] h-[18%]"
         style={{
           background: "radial-gradient(ellipse, rgba(20,30,10,0.45) 0%, rgba(20,30,10,0.18) 45%, transparent 75%)",
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-[10%] bottom-[-4%] h-[18%] opacity-0 transition-opacity duration-500 ease-(--ease-soft) group-hover:opacity-80"
-        style={{
-          background: "radial-gradient(ellipse, rgba(15,22,8,0.55) 0%, rgba(15,22,8,0.2) 50%, transparent 78%)",
         }}
       />
 

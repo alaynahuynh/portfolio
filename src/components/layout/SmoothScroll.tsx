@@ -15,7 +15,7 @@ import Lenis from "lenis";
  */
 
 /** The homepage gets a softer glide — it's a scroll-driven storybook.
- * Everywhere else (case studies, playground, etc.) is for reading and
+ * Everywhere else (case studies, etc.) is for reading and
  * scanning, so it settles faster, close to native pace.
  * Lower `lerp` = longer glide (Lenis default 0.1); `wheelMultiplier`
  * below 1 moves less per wheel notch. */
@@ -24,9 +24,13 @@ const DEFAULT_FEEL = { lerp: 0.15, wheelMultiplier: 1 };
 
 export function SmoothScroll() {
   const pathname = usePathname();
+  // The pinned sketchbook maps scroll distance directly to page rotation.
+  // Native input avoids layering a second easing loop over the page turns.
+  const nativeScroll = pathname === "/playground";
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {
+    if (nativeScroll) return;
     const lenis = new Lenis({
       ...DEFAULT_FEEL,
       // Measure <body>, not <html>: `h-full` pins <html> to the viewport
@@ -60,7 +64,7 @@ export function SmoothScroll() {
       lenis.destroy();
       lenisRef.current = null;
     };
-  }, []);
+  }, [nativeScroll]);
 
   // Lenis reads these options on every scroll, so swapping them per route
   // needs no re-init.
